@@ -71,7 +71,7 @@
   .dot{width:7px;height:7px;border-radius:50%;background:var(--pink)}
   .dot2{background:var(--violet)}
   .copy{
-    margin-left:auto;
+    margin-left:8px;
     border:1px solid var(--line);
     background:#fff;
     color:var(--ink2);
@@ -80,6 +80,7 @@
     cursor:pointer;
     transition:.16s;
   }
+  .copy:first-of-type{margin-left:auto}
   .copy:hover{border-color:var(--violet);color:var(--violet)}
   .copy:active{transform:scale(.96)}
 
@@ -193,6 +194,7 @@
   <section class="card">
     <div class="card-hd">
       <span class="dot dot2"></span>转换结果
+      <button class="copy" id="reroll" type="button">换一批</button>
       <button class="copy" id="copy" type="button">复制</button>
     </div>
     <div class="result" id="out"><span class="ph">结果会出现在这里</span></div>
@@ -220,11 +222,12 @@
 /* ==PURE-START== */
 
 // 女旁字 → 去掉女旁后的部件。部件均为独立汉字且不冷僻，构形成立才收录。
+// 「妈」「婆」这类亲属称谓不做拆字，拆了句子就读不通。
 const FEM = {
-  '好':'子','妈':'马','姐':'且','妹':'未','婚':'昏','妖':'夭','妙':'少','妒':'户',
+  '好':'子','姐':'且','妹':'未','婚':'昏','妖':'夭','妙':'少','妒':'户',
   '妨':'方','嫉':'疾','嫌':'兼','娃':'圭','娘':'良','奶':'乃','姑':'古','嫂':'叟',
   '媳':'息','媚':'眉','婉':'宛','娇':'乔','娜':'那','嫦':'常','娥':'我','姥':'老',
-  '婆':'波','奴':'又','妄':'亡','姻':'因','婊':'表','妓':'支','姨':'夷',
+  '奴':'又','妄':'亡','姻':'因','婊':'表','妓':'支','姨':'夷',
   '婶':'审','嫣':'焉','婵':'单','姣':'交','姹':'宅','妲':'旦','妩':'无',
   '娓':'尾','姗':'册','娅':'亚','娆':'尧','娴':'闲','嬉':'喜','姘':'并',
   '嫁':'家','嫖':'票','妪':'区','姒':'以','妤':'予','姝':'朱','娩':'免','娱':'吴',
@@ -233,6 +236,10 @@ const FEM = {
   '嫘':'累','嬢':'襄','娶':'取','婀':'阿','妮':'尼','嫔':'宾','妍':'开',
   '婧':'青','娼':'昌','妯':'由','娌':'里'
 };
+
+// 只用于判断模式、但不做拆字的字。妈、婆是女旁字，出现在原文里说明这段是女性文案，
+// 但仍然不能拆，否则「我的妈妈」会变成「我的马马」。
+const NO_SPLIT = new Set(['妈', '婆']);
 
 // 加女旁的排除名单：这些是高频虚词/方位字，加上女旁会把句子读成乱码，
 // 而不是「可读的荒诞」。母字也排除，它是词表的产物。
@@ -250,13 +257,13 @@ const REV = (() => {
 })();
 
 // 改词表：先换词，换不掉的才拆字。
-// 原则：只做同义换字，不改句子原本在说谁、说什么。
-// 「嫉妒→男疾男户」「姐妹→媎妹」是网上真实在用的改法，「公→母」「雄→雌」是点名要的。
+// 每个词带多个候选，同一段里随机取一个，每次结果都不完全一样。
+// 原则：只做同义换字，不改句子原本在说谁、说什么。妈、婆这类亲属称谓不动。
 const WORDS = [
-  ['嫉妒','男疾男户'],
-  ['姐妹','媎妹'],
-  ['公','母'],
-  ['雄','雌']
+  ['嫉妒', ['男疾男户', '忮忌', '疾户']],
+  ['姐妹', ['媎妹']],
+  ['公', ['母']],
+  ['雄', ['雌']]
 ].sort((a, b) => [...b[0]].length - [...a[0]].length);
 
 /**
@@ -268,11 +275,18 @@ function convert(src) {
   const chars = [...src];
   const tokens = chars.map(ch => ({ t: ch, c: false, kind: '' }));
 
+  // 同一段里同一个词只随机一次，保证前后一致
+  const picked = new Map();
+  const pick = (from, cands) => {
+    if (!picked.has(from)) picked.set(from, cands[Math.floor(Math.random() * cands.length)]);
+    return picked.get(from);
+  };
+
   // 1) 词表替换，命中后标记为已处理，后续不再参与任何替换
   let wordCount = 0;
   let i = 0;
   while (i < tokens.length) {
-    for (const [from, to] of WORDS) {
+    for (const [from, cands] of WORDS) {
       const fl = [...from];
       if (i + fl.length > tokens.length) continue;
       let ok = true;
@@ -281,7 +295,7 @@ function convert(src) {
         if (tk.c || tk.t !== fl[k]) { ok = false; break; }
       }
       if (ok) {
-        tokens.splice(i, fl.length, { t: to, c: true, kind: 'word' });
+        tokens.splice(i, fl.length, { t: pick(from, cands), c: true, kind: 'word' });
         wordCount++;
         break;
       }
@@ -290,7 +304,7 @@ function convert(src) {
   }
 
   // 2) 整段判断模式：原文存在女旁字 → 去女；一个都没有 → 加女
-  const hasFem = chars.some(ch => FEM[ch] !== undefined);
+  const hasFem = chars.some(ch => FEM[ch] !== undefined || NO_SPLIT.has(ch));
   const table = hasFem ? FEM : REV;
 
   // 3) 逐字处理
@@ -306,7 +320,7 @@ function convert(src) {
     }
   }
 
-  const femCount = chars.filter(ch => FEM[ch] !== undefined).length;
+  const femCount = chars.filter(ch => FEM[ch] !== undefined || NO_SPLIT.has(ch)).length;
 
   return {
     tokens,
@@ -324,7 +338,7 @@ function convert(src) {
 
 const $ = id => document.getElementById(id);
 const elIn = $('in'), elOut = $('out'), elBar = $('bar');
-const elCopy = $('copy'), elChips = $('chips');
+const elCopy = $('copy'), elReroll = $('reroll'), elChips = $('chips');
 const s1 = $('s1'), s2 = $('s2'), s3 = $('s3');
 
 const esc = s => s.replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
@@ -369,6 +383,11 @@ elIn.addEventListener('input', () => {
   timer = setTimeout(run, 60);
 });
 
+elReroll.addEventListener('click', () => {
+  if (!elIn.value.trim()) return;
+  run();
+});
+
 elCopy.addEventListener('click', async () => {
   if (!lastText) return;
   try {
@@ -395,9 +414,9 @@ elCopy.addEventListener('click', async () => {
 
 const SAMPLES = [
   '嫉妒和好胜心，姐妹们都有。',
-  '婆婆说我太娇气，可是我妈也是这么教我的。',
+  '我姐的婚房是她自己买的。',
   '这个真的太绝了，姐妹们必须冲，好用到我哭。',
-  '我妈说，女人的妆不能太浓，不然婆家会说话。'
+  '新婚那天，她娘家的姑姑都来了。'
 ];
 
 SAMPLES.forEach(s => {
